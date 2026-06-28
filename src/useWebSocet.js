@@ -1,7 +1,7 @@
 import { stompClient } from "./connection/StompClient";
 import { useEffect, useRef, useState, useCallback } from "react";
 
-const useWebsocet = (userId, onMessage) => {
+const useWebsocet = (userId, onMessage, onLoginSuccess, onLoginError) => {
     const [currentRoomId, setCurrentRoomId] = useState(null);
     const [isJoined, setIsJoined] = useState(false);
     const roomSubscriptionRef = useRef(null);
@@ -37,6 +37,7 @@ const useWebsocet = (userId, onMessage) => {
                 onMessage && onMessage(response);
                 if (response.status === "SUCCESS") {
                     setIsJoined(true);
+                    onLoginSuccess && onLoginSuccess();
                     // 2. join successful → subscribe other channels
                     stompClient.subscribe(`/user/${userId}/queue/private`, (msg) => {
                         try { onMessage?.(JSON.parse(msg.body)); }
@@ -51,7 +52,13 @@ const useWebsocet = (userId, onMessage) => {
                 } else if (response.status === "ERROR") {
                     // 3. join failed → disconnect
                     console.error("Join failed:", response.message);
-                    alert(response.message);
+                    let cleanError = response.message || response.text || "Login failed";
+                    if (cleanError.startsWith(": ")) {
+                        cleanError = cleanError.substring(2);
+                    } else if (cleanError.startsWith(":")) {
+                        cleanError = cleanError.substring(1);
+                    }
+                    onLoginError && onLoginError(cleanError);
                     stompClient.deactivate();
                 }
             
@@ -65,11 +72,13 @@ const useWebsocet = (userId, onMessage) => {
     }
     stompClient.onWebSocketError = (error) => {
         console.error('Error with websocket', error);
+        onLoginError && onLoginError("WebSocket connection failed. Please ensure the backend server is running.");
     };
 
     stompClient.onStompError = (frame) => {
         console.error('Broker reported error: ' + frame.headers['message']);
         console.error('Additional details: ' + frame.body);
+        onLoginError && onLoginError(frame.headers['message'] || "STOMP connection error.");
     };
 
 

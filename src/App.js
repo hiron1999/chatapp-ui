@@ -2,8 +2,9 @@ import { Message } from './dataModel/Message';
 import './App.css';
 import { useContext, useState, useEffect, useRef } from 'react';
 import MessageContext, { MessageProvider } from './MessageProvider';
+import { useNotification } from './notification';
 
-function ChatUI({ userName }) {
+function ChatUI({ userName, theme, onToggleTheme }) {
   const [text, setTxt] = useState("");
   const [roomInput, setRoomInput] = useState("");
   const [privateInput, setPrivateInput] = useState("");
@@ -19,6 +20,55 @@ function ChatUI({ userName }) {
 
   const { send, createRoom, joinRoom, leaveRoom, sendRoom, messages } = useContext(MessageContext);
   const chatEndRef = useRef(null);
+  const [lastReadTimestamps, setLastReadTimestamps] = useState({});
+
+  // Automatically add users to DM list when a private message is received
+  useEffect(() => {
+    if (!messages || messages.length === 0) return;
+    
+    const lastMsg = messages[messages.length - 1];
+    if (!lastMsg) return;
+
+    const isPrivateDM = !lastMsg.roomId && 
+                        lastMsg.to === userName && 
+                        lastMsg.from && 
+                        lastMsg.from !== userName && 
+                        lastMsg.from !== 'server';
+
+    if (isPrivateDM) {
+      const sender = lastMsg.from;
+      setMyPrivateChats(prev => {
+        if (!prev.includes(sender)) {
+          return [...prev, sender];
+        }
+        return prev;
+      });
+    }
+  }, [messages, userName]);
+
+  // Track the timestamp when a private chat is read
+  useEffect(() => {
+    if (activeChat.type === 'private' && activeChat.id) {
+      setLastReadTimestamps(prev => ({
+        ...prev,
+        [activeChat.id]: Date.now()
+      }));
+    }
+  }, [activeChat, messages]);
+
+  // Calculate unread message count for a given user
+  const getUnreadCount = (senderName) => {
+    if (activeChat.type === 'private' && activeChat.id === senderName) {
+      return 0;
+    }
+    const lastRead = lastReadTimestamps[senderName] || 0;
+    return messages.filter(m => 
+      !m.roomId && 
+      m.from === senderName && 
+      m.to === userName && 
+      (m.timestamp || 0) > lastRead
+    ).length;
+  };
 
   // Keep track of my rooms in local storage
   useEffect(() => {
@@ -135,12 +185,33 @@ function ChatUI({ userName }) {
   console.log("[ChatUI] filteredMessages", filteredMessages);
 
   return (
-    <div className="chat-container">
+    <div className={`chat-container ${activeChat.type ? 'chat-active' : 'sidebar-active'}`}>
       {/* Sidebar */}
       <div className="sidebar">
         <div className="sidebar-header">
-          <h2>ChatHub</h2>
-          <div className="user-badge">{userName}</div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2>ChatHub</h2>
+            <button className="theme-toggle-btn" onClick={onToggleTheme} title="Toggle Theme">
+              {theme === 'dark' ? (
+                <svg stroke="currentColor" fill="none" strokeWidth="2" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round" height="1.2em" width="1.2em" xmlns="http://www.w3.org/2000/svg">
+                  <circle cx="12" cy="12" r="5"></circle>
+                  <line x1="12" y1="1" x2="12" y2="3"></line>
+                  <line x1="12" y1="21" x2="12" y2="23"></line>
+                  <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                  <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                  <line x1="1" y1="12" x2="3" y2="12"></line>
+                  <line x1="21" y1="12" x2="23" y2="12"></line>
+                  <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                  <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+              ) : (
+                <svg stroke="currentColor" fill="none" strokeWidth="2" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round" height="1.2em" width="1.2em" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+              )}
+            </button>
+          </div>
+          <div className="user-badge" style={{ marginTop: '0.5rem' }}>{userName}</div>
         </div>
 
         <div className="sidebar-sections">
@@ -197,20 +268,30 @@ function ChatUI({ userName }) {
 
             {myPrivateChats.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.5rem' }}>
-                {myPrivateChats.map(u => (
-                  <button
-                    key={u}
-                    onClick={() => handleSwitchPrivate(u)}
-                    className={`btn btn-secondary ${activeChat.type === 'private' && activeChat.id === u ? 'btn-active' : ''}`}
-                    style={{
-                      justifyContent: 'flex-start',
-                      background: activeChat.type === 'private' && activeChat.id === u ? 'rgba(236, 72, 153, 0.2)' : '',
-                      borderColor: activeChat.type === 'private' && activeChat.id === u ? 'var(--color-secondary)' : ''
-                    }}
-                  >
-                    @ {u}
-                  </button>
-                ))}
+                {myPrivateChats.map(u => {
+                  const unread = getUnreadCount(u);
+                  const isActive = activeChat.type === 'private' && activeChat.id === u;
+                  return (
+                    <button
+                      key={u}
+                      onClick={() => handleSwitchPrivate(u)}
+                      className={`btn btn-secondary ${isActive ? 'btn-active' : ''}`}
+                      style={{
+                        justifyContent: 'flex-start',
+                        background: isActive ? 'rgba(236, 72, 153, 0.2)' : '',
+                        borderColor: isActive ? 'var(--color-secondary)' : '',
+                        width: '100%'
+                      }}
+                    >
+                      <span>@ {u}</span>
+                      {unread > 0 && (
+                        <span className="unread-badge">
+                          {unread}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -235,7 +316,15 @@ function ChatUI({ userName }) {
         {activeChat.type ? (
           <>
             <div className="chat-header">
-              <h3>{activeChat.type === 'room' ? `# ${activeChat.id}` : `@ ${activeChat.id}`}</h3>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <button className="mobile-back-btn" onClick={() => setActiveChat({ type: null, id: null })} title="Back to menu">
+                  <svg stroke="currentColor" fill="none" strokeWidth="2.5" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round" height="1.25em" width="1.25em" xmlns="http://www.w3.org/2000/svg">
+                    <line x1="19" y1="12" x2="5" y2="12"></line>
+                    <polyline points="12 19 5 12 12 5"></polyline>
+                  </svg>
+                </button>
+                <h3>{activeChat.type === 'room' ? `# ${activeChat.id}` : `@ ${activeChat.id}`}</h3>
+              </div>
               <div className="active-status">Online</div>
             </div>
 
@@ -298,18 +387,70 @@ function ChatUI({ userName }) {
 
 function App() {
   const [name, setName] = useState("");
-  const [userNameSet, setUserNameSet] = useState(false);
+  const [submittedName, setSubmittedName] = useState("");
+  const [isJoined, setIsJoined] = useState(false);
+  const [error, setError] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const { addNotification } = useNotification();
+
+  const [theme, setTheme] = useState(() => {
+    return localStorage.getItem('chat_theme') || 'dark';
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('chat_theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => {
+    setTheme(prev => prev === 'dark' ? 'light' : 'dark');
+  };
 
   const handleNameSubmit = (event) => {
     event.preventDefault();
     if (name.trim()) {
-      setUserNameSet(true);
+      setError("");
+      setIsLoading(true);
+      setSubmittedName(name.trim());
     }
+  };
+
+  const handleLoginSuccess = () => {
+    setIsJoined(true);
+    setIsLoading(false);
+    addNotification("Successfully connected to ChatHub!", "success");
+  };
+
+  const handleLoginError = (err) => {
+    setError(err);
+    setIsLoading(false);
+    setSubmittedName("");
+    addNotification(err, "error");
   };
 
   return (
     <div className="App">
-      {!userNameSet ? (
+      <button className="theme-toggle-floating" onClick={toggleTheme} title="Toggle Theme">
+        {theme === 'dark' ? (
+          <svg stroke="currentColor" fill="none" strokeWidth="2" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round" height="1.2em" width="1.2em" xmlns="http://www.w3.org/2000/svg">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+        ) : (
+          <svg stroke="currentColor" fill="none" strokeWidth="2" viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round" height="1.2em" width="1.2em" xmlns="http://www.w3.org/2000/svg">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        )}
+      </button>
+      
+      {!isJoined ? (
         <div className="glass-card">
           <h1 style={{ marginBottom: '1.5rem', textAlign: 'center', background: 'linear-gradient(135deg, #a5b4fc, #ec4899)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', fontWeight: 800 }}>
             ChatHub
@@ -323,17 +464,32 @@ function App() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Satoshi"
+                disabled={isLoading}
                 autoFocus
               />
             </div>
-            <button className="btn btn-full" type="submit">
-              Get Started
+            <button className="btn btn-full" type="submit" disabled={isLoading}>
+              {isLoading ? (
+                <>
+                  <span className="spinner" style={{ marginRight: '0.5rem' }}></span>
+                  Connecting...
+                </>
+              ) : (
+                "Get Started"
+              )}
             </button>
           </form>
+          {error && <div className="error-message">{error}</div>}
         </div>
-      ) : (
-        <MessageProvider userId={name}>
-          <ChatUI userName={name} />
+      ) : null}
+
+      {submittedName && (
+        <MessageProvider
+          userId={submittedName}
+          onLoginSuccess={handleLoginSuccess}
+          onLoginError={handleLoginError}
+        >
+          {isJoined && <ChatUI userName={submittedName} theme={theme} onToggleTheme={toggleTheme} />}
         </MessageProvider>
       )}
     </div>

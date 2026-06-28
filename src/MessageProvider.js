@@ -1,10 +1,12 @@
 import { createContext, useState, useCallback } from "react";
 import useWebsocet from "./useWebSocet";
+import { useNotification } from "./notification";
 
 const MessageContext = createContext();
 
-export const MessageProvider = ({ children, userId }) => {
+export const MessageProvider = ({ children, userId, onLoginSuccess, onLoginError }) => {
     const [messages, setMessages] = useState([]);
+    const { addNotification } = useNotification();
 
     const handleIncoming = useCallback((msg, roomId) => {
         const parseTextSender = (text) => {
@@ -51,6 +53,19 @@ export const MessageProvider = ({ children, userId }) => {
             : normalizeObjectMessage(msg);
 
         console.log("Incoming message:", normalized);
+
+        // Notify the user on new messages/errors
+        if (normalized.from && normalized.from !== userId && normalized.from !== 'server') {
+            if (normalized.roomId) {
+                addNotification(`[#${normalized.roomId}] ${normalized.from}: ${normalized.text}`, 'info');
+            } else {
+                addNotification(`[@${normalized.from}] ${normalized.text}`, 'success');
+            }
+        } else if (normalized.status === 'ERROR') {
+            const errorMsg = normalized.message || normalized.text || "An error occurred";
+            addNotification(errorMsg.startsWith(': ') ? errorMsg.substring(2) : errorMsg, 'error');
+        }
+
         setMessages(prev => {
             if (normalized.from === userId) {
                 const isDuplicate = prev.some(m => {
@@ -67,9 +82,9 @@ export const MessageProvider = ({ children, userId }) => {
             }
             return [...prev, normalized];
         });
-    }, [userId]);
+    }, [userId, addNotification]);
 
-    const { send: sendToServer, createRoom, joinRoom, leaveRoom, sendRoom: sendRoomToServer, currentRoomId } = useWebsocet(userId, handleIncoming);
+    const { send: sendToServer, createRoom, joinRoom, leaveRoom, sendRoom: sendRoomToServer, currentRoomId } = useWebsocet(userId, handleIncoming, onLoginSuccess, onLoginError);
 
     const send = useCallback((message) => {
         const normalized = {
